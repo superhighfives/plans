@@ -1,11 +1,5 @@
 import { env as cfEnv } from 'cloudflare:workers'
-import type { Sandbox } from '@cloudflare/sandbox'
-import type {
-  D1Database,
-  DurableObjectNamespace,
-  Workflow,
-} from '@cloudflare/workers-types'
-import type { VerifyPlanMovePayload } from '~/workflows/verify-plan-move'
+import type { D1Database } from '@cloudflare/workers-types'
 
 /**
  * Typed view of the Worker's bindings + secrets.
@@ -18,13 +12,6 @@ import type { VerifyPlanMovePayload } from '~/workflows/verify-plan-move'
 export interface AppEnv {
   /** D1 database binding. */
   DB: D1Database
-
-  /** One ephemeral container per verify-plan-move run. */
-  Sandbox: DurableObjectNamespace<Sandbox>
-
-  /** Clones a repo, installs deps, and runs its test/build scripts before a
-   * "move to done" commits — see `~/workflows/verify-plan-move`. */
-  VERIFY_PLAN_MOVE_WORKFLOW: Workflow<VerifyPlanMovePayload>
 
   /** GitHub App numeric id. */
   GITHUB_APP_ID: string
