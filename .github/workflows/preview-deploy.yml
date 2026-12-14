@@ -3,7 +3,7 @@ name: Deploy preview
 # Manually deploy the selected branch to the stable `plans-preview` environment
 # (plans-preview.superhighfives.com) so a feature can be exercised + reviewed
 # live without touching production. Pick the branch in the "Run workflow" UI.
-# See plans/ready/2026-07-29-branch-preview-deploys.md.
+# See plans/done/2026-07-29-branch-preview-deploys.md.
 #
 # The env is chosen at BUILD time via CLOUDFLARE_ENV (the vite plugin bakes a
 # single resolved config into dist), so the build runs with CLOUDFLARE_ENV=preview

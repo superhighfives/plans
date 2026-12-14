@@ -23,4 +23,5 @@ The launch work shipped per-repo access, D1 sessions with hourly access re-sync,
 - **Stricter CSP.** `script-src` allows `'unsafe-inline'` because TanStack Start's SSR uses inline scripts. A nonce would let us drop it.
 - **Webhook-driven access changes.** `installation_repositories` and org membership events are ignored. The hourly re-sync covers them; a webhook could make removals take effect at once.
 - **Per-repo error/empty/loading polish.** Carried over from the CMS plan.
+- **Preview sign-in.** Register `https://plans-preview.superhighfives.com/api/auth/github/callback` on the GitHub App, then sign in on preview. Carried over from `plans/done/2026-07-29-branch-preview-deploys.md`.
 - **Confirm the real sign-in path.** Check that GitHub user-token refresh works in prod. It only runs if the App has "Expire user authorization tokens" on.

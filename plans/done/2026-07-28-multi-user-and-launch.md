@@ -37,6 +37,10 @@ What is left (org/team views, the `audit_log` decision, test coverage) moved to 
 - **Sessions moved into D1.** The plan kept sessions as stateless cookies. A review before launch found that such sessions could not be ended and that repo access never changed after sign-in, so both were fixed before opening up.
 - **Clerk stayed out.** GitHub App sign-in was enough.
 
+## Original plan
+
+The sections below are the plan as written before launch, kept for history. Much of it no longer applies: see Overview and Deviations above.
+
 ## Goal
 
 Take the CMS from "works for me" to "safe for other people to use," and get it properly live. The auth model is already multi-tenant (GitHub App, per-user/org installations); this phase adds the guardrails, operational polish, and launch steps needed before anyone else is on it.
@@ -58,9 +62,9 @@ Today it's a single user (me). The read/edit/AI features (Phases 0–4, `plans/d
 - [x] ~~Per-user AI usage tracking + quotas (including Flue agent runs).~~ Dropped: AI removed in #21.
 - [x] Rate limiting: rescans throttled per installation (#23). Mutating and AI endpoints were removed instead.
 - [x] ~~Audit-log UI (per repo, per user).~~ Dropped: no writes. The `audit_log` decision moved to the follow-ups plan.
-- [ ] Org/team views for shared installations. Moved to the follow-ups plan.
-- [ ] Per-repo error/empty/loading-state polish. Moved to the follow-ups plan.
-- [ ] Broader server-orchestration test coverage. Moved to the follow-ups plan.
+- [x] ~~Org/team views for shared installations.~~ Moved to the follow-ups plan.
+- [x] ~~Per-repo error/empty/loading-state polish.~~ Moved to the follow-ups plan.
+- [x] ~~Broader server-orchestration test coverage.~~ Moved to the follow-ups plan.
 - [x] Launch: per-repo access (#22), hardening (#24), README security notes, Access removed.
 
 ## Open questions (resolved)
