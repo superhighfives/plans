@@ -22,6 +22,13 @@
       "when": 1797124941280,
       "tag": "0002_goofy_the_liberteens",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797193090228,
+      "tag": "0003_ambitious_salo",
+      "breakpoints": true
     }
   ]
 }

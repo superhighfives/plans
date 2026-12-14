@@ -1,7 +1,11 @@
 import { createServerFn } from '@tanstack/react-start'
 import { and, eq, inArray } from 'drizzle-orm'
 import { type Db, getDb } from '~/db'
-import { installations as installationsTable, repos } from '~/db/schema'
+import {
+  installations as installationsTable,
+  repos,
+  userRepos,
+} from '~/db/schema'
 import { getEnv } from '~/env'
 import { authMiddleware } from './auth-middleware'
 import { scanUserInstallations } from './scan.server'
@@ -41,10 +45,21 @@ async function buildDashboard(db: Db, userId: string): Promise<Dashboard> {
     .from(installationsTable)
     .where(inArray(installationsTable.id, ids))
 
+  // Only repos the user can access on GitHub, not every repo in the
+  // installation (see `userRepos`).
   const repoRows = await db
-    .select()
+    .select({ repo: repos })
     .from(repos)
+    .innerJoin(
+      userRepos,
+      and(
+        eq(userRepos.userId, userId),
+        eq(userRepos.installationId, repos.installationId),
+        eq(userRepos.githubRepoId, repos.githubRepoId),
+      ),
+    )
     .where(and(inArray(repos.installationId, ids), eq(repos.hasPlans, true)))
+    .then((rows) => rows.map((r) => r.repo))
 
   const reposByInstallation = new Map<string, DashboardRepo[]>()
   let lastScannedAt: number | null = null

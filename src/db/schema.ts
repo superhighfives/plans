@@ -57,6 +57,30 @@ export const userInstallations = sqliteTable(
   (t) => [primaryKey({ columns: [t.userId, t.installationId] })],
 )
 
+/**
+ * The repos a user can access inside an installation, by GitHub repo id. An
+ * installation link alone is not enough: GitHub lists an installation for a
+ * user who can reach any one of its repos. This is a snapshot taken at login,
+ * the same as `userInstallations`. It keys on the GitHub id, not `repos.id`,
+ * because the repo row may not exist until the first scan.
+ */
+export const userRepos = sqliteTable(
+  'user_repos',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    installationId: text('installation_id')
+      .notNull()
+      .references(() => installations.id, { onDelete: 'cascade' }),
+    githubRepoId: integer('github_repo_id').notNull(),
+    createdAt: integer('created_at').notNull().default(now),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.installationId, t.githubRepoId] }),
+  ],
+)
+
 export const repos = sqliteTable(
   'repos',
   {

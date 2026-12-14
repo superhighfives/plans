@@ -78,6 +78,22 @@ export async function fetchAuthedUser(token: string): Promise<GitHubUser> {
   return (await res.json()) as GitHubUser
 }
 
+/**
+ * The GitHub ids of the repos in an installation that this user can access.
+ * This is narrower than the installation: an org installation can hold repos
+ * the user cannot see.
+ */
+export async function fetchUserInstallationRepoIds(
+  token: string,
+  installationId: number,
+): Promise<number[]> {
+  const repos = await githubPaginate<{ id: number }>(
+    `/user/installations/${installationId}/repositories`,
+    { token, arrayKey: 'repositories' },
+  )
+  return repos.map((r) => r.id)
+}
+
 /** List the App installations this user can access (their own + orgs). */
 export async function fetchUserInstallations(
   token: string,

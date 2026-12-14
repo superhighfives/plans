@@ -5,6 +5,7 @@ import { timingSafeEqual } from '~/lib/crypto'
 import {
   exchangeCodeForToken,
   fetchAuthedUser,
+  fetchUserInstallationRepoIds,
   fetchUserInstallations,
 } from '~/lib/github/oauth'
 import {
@@ -44,11 +45,29 @@ export const Route = createFileRoute('/api/auth/github/callback')({
             fetchUserInstallations(userToken),
           ])
 
+          // A failed lookup throws and fails the login. Signing in with a
+          // partial repo list would hide repos without saying so. Suspended
+          // installations get no repos: the app cannot read them anyway.
+          const repoIdsByInstallation = new Map(
+            await Promise.all(
+              ghInstallations.map(
+                async (inst) =>
+                  [
+                    inst.id,
+                    inst.suspended_at
+                      ? []
+                      : await fetchUserInstallationRepoIds(userToken, inst.id),
+                  ] as const,
+              ),
+            ),
+          )
+
           const db = getDb()
           const user = await upsertUserAndInstallations(
             db,
             ghUser,
             ghInstallations,
+            repoIdsByInstallation,
           )
 
           const headers = new Headers({ Location: '/' })

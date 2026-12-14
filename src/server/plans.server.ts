@@ -1,7 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import type { Db } from '~/db'
 import type { Installation, PlanCacheRow, Repo } from '~/db/schema'
-import { installations, planCache, repos } from '~/db/schema'
+import { installations, planCache, repos, userRepos } from '~/db/schema'
 import type { AppEnv } from '~/env'
 import { newId } from '~/lib/crypto'
 import { getInstallationToken } from '~/lib/github/app'
@@ -70,6 +70,21 @@ export async function resolveAccessibleRepo(
     ),
   })
   if (!repo) return null
+
+  // The installation link is not enough: the user must have access to this
+  // repo on GitHub too (see `userRepos`).
+  const [link] = await db
+    .select({ userId: userRepos.userId })
+    .from(userRepos)
+    .where(
+      and(
+        eq(userRepos.userId, userId),
+        eq(userRepos.installationId, repo.installationId),
+        eq(userRepos.githubRepoId, repo.githubRepoId),
+      ),
+    )
+    .limit(1)
+  if (!link) return null
 
   const installation = await db.query.installations.findFirst({
     where: eq(installations.id, repo.installationId),
