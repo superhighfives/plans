@@ -16,17 +16,17 @@ import { loadSessionUser } from './sessions.server'
  */
 export const authMiddleware = createMiddleware({ type: 'function' }).server(
   async ({ next }) => {
-    const user = await loadSessionUser(
-      getDb(),
-      getEnv(),
-      getRequest().headers.get('cookie'),
-    )
-    if (!user) throw new Error('UNAUTHENTICATED')
-
     try {
+      const user = await loadSessionUser(
+        getDb(),
+        getEnv(),
+        getRequest().headers.get('cookie'),
+      )
+      if (!user) throw new Error('UNAUTHENTICATED')
       return await next({ context: { user } })
     } catch (err) {
       if (isNotFound(err) || isRedirect(err)) throw err
+      if (err instanceof Error && err.message === 'UNAUTHENTICATED') throw err
       console.error('Server function failed:', err)
       throw new Error('Something went wrong. Try again.')
     }
