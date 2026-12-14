@@ -20,3 +20,6 @@ worker-configuration.d.ts
 # Logs / OS
 *.log
 .DS_Store
+
+# Cloudflare CLI cache (account metadata)
+.cloudflare/

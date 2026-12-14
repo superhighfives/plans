@@ -1,4 +1,4 @@
-import { createRouter } from '@tanstack/react-router'
+import { createRouter, useRouter } from '@tanstack/react-router'
 import { routeTree } from './routeTree.gen'
 
 export function getRouter() {
@@ -10,7 +10,30 @@ export function getRouter() {
     defaultStaleTime: 60_000,
     scrollRestoration: true,
     defaultNotFoundComponent: NotFound,
+    defaultErrorComponent: ErrorPage,
   })
+}
+
+/**
+ * Shown when a route fails to load. It never renders the error's message:
+ * TanStack's default error component puts it in the page, and it could carry
+ * GitHub or D1 details. The server logs the real error.
+ */
+function ErrorPage() {
+  const router = useRouter()
+  return (
+    <div className="empty">
+      <h2>Something went wrong</h2>
+      <p>This page couldn’t load. Try again in a moment.</p>
+      <button
+        type="button"
+        className="btn btn--ghost"
+        onClick={() => router.invalidate()}
+      >
+        Try again
+      </button>
+    </div>
+  )
 }
 
 function NotFound() {

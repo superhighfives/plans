@@ -2,21 +2,17 @@ import type { AppEnv } from '~/env'
 import { fromBase64Url, hmacSign, hmacVerify, toBase64Url } from '~/lib/crypto'
 
 /**
- * Stateless, signed session cookies. The cookie carries a small signed payload
- * (user id + login + issued-at); there is no server-side session table in v1.
- * The plan keeps this layer thin so an identity provider could be slotted in
- * later without a rewrite.
+ * Signed cookies. The session cookie carries only a signed session id; the
+ * session itself (owner, expiry, GitHub token) is a `sessions` row, so it can
+ * be ended server-side. See `sessions.server.ts`.
  */
 
-const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 30 // 30 days
+export const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 30 // 30 days
 const OAUTH_STATE_MAX_AGE_SEC = 60 * 10 // 10 minutes
 
-export interface SessionData {
-  /** App user id. */
-  uid: string
-  login: string
-  /** Issued-at (unix seconds). */
-  iat: number
+export interface SessionCookie {
+  /** `sessions.id`. */
+  sid: string
 }
 
 /**
@@ -82,7 +78,7 @@ export function parseCookies(
 
 export async function buildSessionSetCookie(
   env: AppEnv,
-  session: SessionData,
+  session: SessionCookie,
 ): Promise<string> {
   const value = await sign(env.SESSION_SECRET, session)
   return `${sessionCookieName(env)}=${value}; ${cookieAttrs(env, SESSION_MAX_AGE_SEC)}`
@@ -92,17 +88,17 @@ export function buildSessionClearCookie(env: AppEnv): string {
   return `${sessionCookieName(env)}=; ${cookieAttrs(env, 0)}`
 }
 
-export async function readSession(
+/** The session id from a validly signed cookie. Expiry is checked on the row. */
+export async function readSessionId(
   env: AppEnv,
   cookieHeader: string | null | undefined,
-): Promise<SessionData | null> {
+): Promise<string | null> {
   const raw = parseCookies(cookieHeader)[sessionCookieName(env)]
   if (!raw) return null
-  const data = await unsign<SessionData>(env.SESSION_SECRET, raw)
-  if (!data) return null
-  if (data.iat + SESSION_MAX_AGE_SEC < Math.floor(Date.now() / 1000))
-    return null
-  return data
+  const data = await unsign<SessionCookie>(env.SESSION_SECRET, raw)
+  // Cookies from before sessions moved to D1 carry `uid`, not `sid`: treat
+  // them as signed out.
+  return typeof data?.sid === 'string' ? data.sid : null
 }
 
 // --- oauth state ----------------------------------------------------------

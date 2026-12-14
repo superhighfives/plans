@@ -25,6 +25,35 @@ export const users = sqliteTable('users', {
   updatedAt: integer('updated_at').notNull().default(now),
 })
 
+/**
+ * A signed-in browser. The cookie holds only the signed `id`, so signing out
+ * deletes the row and ends the session at once. The GitHub user token is kept
+ * (encrypted, like installation tokens) so the user's repo access can be
+ * re-synced while the session lasts, not only at sign-in.
+ */
+export const sessions = sqliteTable(
+  'sessions',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** AES-GCM-encrypted GitHub user access token. */
+    tokenCiphertext: text('token_ciphertext').notNull(),
+    /** Unix ms; null when the App's user tokens do not expire. */
+    tokenExpiresAt: integer('token_expires_at'),
+    /** AES-GCM-encrypted refresh token; null when tokens do not expire. */
+    refreshTokenCiphertext: text('refresh_token_ciphertext'),
+    refreshTokenExpiresAt: integer('refresh_token_expires_at'),
+    /** When `userInstallations` + `userRepos` were last rebuilt (unix ms). */
+    syncedAt: integer('synced_at').notNull(),
+    /** Absolute end of the session (unix ms); it is not extended by use. */
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull().default(now),
+  },
+  (t) => [index('sessions_user_idx').on(t.userId)],
+)
+
 export const installations = sqliteTable('installations', {
   id: text('id').primaryKey(),
   githubInstallationId: integer('github_installation_id').notNull().unique(),
@@ -166,6 +195,7 @@ export const auditLog = sqliteTable(
 )
 
 export type User = typeof users.$inferSelect
+export type Session = typeof sessions.$inferSelect
 export type Installation = typeof installations.$inferSelect
 export type Repo = typeof repos.$inferSelect
 export type PlanCacheRow = typeof planCache.$inferSelect

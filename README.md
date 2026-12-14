@@ -233,13 +233,32 @@ npm run deploy             # build + wrangler deploy
 
 - Every server function that touches private data runs `authMiddleware`; the
   RPC endpoint — not the route — is the auth boundary.
-- Repo/plan access is re-checked against the user→installation mapping on every
-  request, so one tenant can't read another's repos by guessing owner/name.
-- Installation tokens are cached **encrypted** (AES-256-GCM) in D1.
+- Repo/plan access is checked on every request against the repos GitHub says
+  the user can access (`user_repos`), not only the installation. A user can't
+  read another repo by guessing owner/name.
+- Sessions are rows in D1. The cookie holds only a signed session id, so
+  signing out ends the session everywhere that cookie was copied. A session
+  lasts 30 days and is not extended by use.
+- Once an hour, a session re-syncs the user's installations and repos with
+  their GitHub user token. Access removed on GitHub is removed here within the
+  hour. If GitHub rejects the token, the session ends.
+- Installation tokens and GitHub user tokens are stored **encrypted**
+  (AES-256-GCM) in D1.
 - Session and OAuth-state cookies are HttpOnly, SameSite=Lax, and use the
   `__Host-` prefix + Secure in production; OAuth uses a signed `state` cookie
   (GitHub OAuth doesn't support PKCE).
+- Every response sends a Content-Security-Policy, `X-Frame-Options: DENY`,
+  `nosniff`, a Referrer-Policy, and HSTS (see `src/server.ts`). Images in plans
+  load only from GitHub.
+- Server functions log unexpected errors and send a generic message, so
+  GitHub and D1 details do not reach the browser.
+- PRs from forks are not shown, so on a public repo a stranger's PR can't put
+  content in front of the repo's users.
 - The webhook verifies `X-Hub-Signature-256` before trusting any payload.
+- `/start` serves a script that people pipe into `sh`. Anyone who can deploy
+  this Worker can run code on their machines, so treat the CI
+  `CLOUDFLARE_API_TOKEN` as the most sensitive secret: keep it scoped to this
+  account's Workers and D1, and rotate it if it may have leaked.
 
 ## Deviations from the plan (v1 scope)
 
@@ -250,12 +269,6 @@ clear upgrade path noted in the code:
   fan-out. v1 runs the scan on-demand (first dashboard load + manual "Rescan"),
   with bounded concurrency. `scanInstallation`/`scanRepo` are factored so they
   can be lifted into a queue consumer without change.
-- **Sessions are stateless signed cookies** (no server-side session table). The
-  layer is intentionally thin so an identity provider (or DB sessions) can be
-  slotted in later.
-- **The user OAuth token is not persisted.** It's used only during the callback
-  to identify the user and snapshot their installations. Installing the App
-  somewhere new later is picked up by signing in again.
 - **Discovery does a lightweight presence check** (a `plans/<state>/*.md` file
   exists); full frontmatter validation happens when a repo/plan is opened, and
   invalid plans are skipped there.

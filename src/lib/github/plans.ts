@@ -48,8 +48,9 @@ interface PullResponse {
   html_url: string
   updated_at: string
   user: { login: string } | null
-  head: { ref: string; sha: string }
-  base: { ref: string; sha: string }
+  /** `repo` is null when the head repo (a fork) was deleted. */
+  head: { ref: string; sha: string; repo: { id: number } | null }
+  base: { ref: string; sha: string; repo: { id: number } }
 }
 
 /** An open pull request, trimmed to what the board needs. */
@@ -78,9 +79,14 @@ export interface OpenPullRequest {
 }
 
 /**
- * List a repo's open pull requests. Requires the App's `pull_requests: read`
- * permission — without it GitHub returns 403 (surfaced as a GitHubError), which
- * callers catch to degrade gracefully.
+ * List a repo's open pull requests whose branch is in the repo itself.
+ * Requires the App's `pull_requests: read` permission — without it GitHub
+ * returns 403 (surfaced as a GitHubError), which callers catch to degrade
+ * gracefully.
+ *
+ * PRs from forks are left out. On a public repo any GitHub user can open one,
+ * so its plans are content from outside the repo's collaborators, and the app
+ * would show it to every viewer as if it were the repo's own.
  */
 export async function listOpenPullRequests(
   token: string,
@@ -91,18 +97,20 @@ export async function listOpenPullRequests(
     `/repos/${owner}/${repo}/pulls?state=open`,
     { token },
   )
-  return pulls.map((p) => ({
-    number: p.number,
-    title: p.title,
-    authorLogin: p.user?.login ?? null,
-    headRef: p.head.ref,
-    headSha: p.head.sha,
-    baseRef: p.base.ref,
-    baseSha: p.base.sha,
-    draft: Boolean(p.draft),
-    url: p.html_url,
-    updatedAt: p.updated_at,
-  }))
+  return pulls
+    .filter((p) => p.head.repo?.id === p.base.repo.id)
+    .map((p) => ({
+      number: p.number,
+      title: p.title,
+      authorLogin: p.user?.login ?? null,
+      headRef: p.head.ref,
+      headSha: p.head.sha,
+      baseRef: p.base.ref,
+      baseSha: p.base.sha,
+      draft: Boolean(p.draft),
+      url: p.html_url,
+      updatedAt: p.updated_at,
+    }))
 }
 
 interface ContentFileResponse {
