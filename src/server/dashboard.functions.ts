@@ -104,7 +104,7 @@ async function buildDashboard(db: Db, userId: string): Promise<Dashboard> {
 /**
  * Dashboard data for the current user. On the very first load (no repos cached
  * yet) it runs a discovery scan inline so the dashboard is useful immediately;
- * thereafter it reads the cache. Use `refreshDashboard` to force a re-scan.
+ * thereafter it reads the cache. Use `refreshDashboard` to re-scan.
  */
 export const getDashboard = createServerFn({ method: 'GET' })
   .middleware([authMiddleware])
@@ -128,7 +128,10 @@ export const getDashboard = createServerFn({ method: 'GET' })
     return buildDashboard(db, context.user.id)
   })
 
-/** Force a re-scan of all the user's installations, then return fresh data. */
+/**
+ * Re-scan the user's installations, then return fresh data. An installation
+ * scanned in the last minute is skipped (see `scanUserInstallations`).
+ */
 export const refreshDashboard = createServerFn({ method: 'POST' })
   .middleware([authMiddleware])
   .handler(async ({ context }): Promise<Dashboard> => {
