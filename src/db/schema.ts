@@ -144,7 +144,7 @@ export const planCache = sqliteTable(
   ],
 )
 
-/** Every mutation records the user who triggered the bot-authored commit (Phase 2+). */
+/** Dormant: the app is read-only, so nothing writes to this table now. */
 export const auditLog = sqliteTable(
   'audit_log',
   {
