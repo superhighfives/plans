@@ -60,7 +60,7 @@ curl -fsSL plans.superhighfives.com/start | sh -s -- update
 Visiting the URL in a browser (or an agent fetching it) shows a readable page
 instead of the script — `/start` content-negotiates on `Accept`. The app serves
 its own skill at `/start/skill`, so `/start` has no dependency beyond the app.
-See [`plans/done/start-endpoint.md`](plans/done/start-endpoint.md) for the design.
+See [`plans/done/2026-07-21-start-endpoint.md`](plans/done/2026-07-21-start-endpoint.md) for the design.
 
 ## The `plans` skill
 

@@ -36,7 +36,7 @@
   // Stable preview environment (`wrangler deploy --env preview`, or
   // `npm run deploy:preview`) → the `plans-preview` Worker on its own domain,
   // with isolated D1 + DO namespace so any branch can be reviewed live without
-  // touching prod. See plans/ready/branch-preview-deploys.md. Named
+  // touching prod. See plans/ready/2026-07-29-branch-preview-deploys.md. Named
   // environments do NOT inherit bindings, so they're all redeclared here.
   // One-time: create the D1 (`wrangler d1 create plans-preview`), paste its id
   // below, register the preview OAuth callback, and set `--env preview` secrets.

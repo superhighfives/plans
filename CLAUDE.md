@@ -3,7 +3,7 @@
 Plans — a TanStack Start app on Cloudflare Workers that reads the `plans/`
 directories across a user's GitHub repos. It is a read-only viewer: it never
 writes to GitHub.
-See `README.md` for setup and `plans/done/plans-cms.md` for the original plan.
+See `README.md` for setup and `plans/done/2026-07-19-plans-cms.md` for the original plan.
 
 ## Commands
 
