@@ -5,15 +5,15 @@ import { timingSafeEqual } from '~/lib/crypto'
 import {
   exchangeCodeForToken,
   fetchAuthedUser,
-  fetchUserInstallationRepoIds,
-  fetchUserInstallations,
+  fetchUserAccess,
 } from '~/lib/github/oauth'
 import {
   buildOAuthStateClearCookie,
   buildSessionSetCookie,
   readOAuthState,
 } from '~/server/session'
-import { upsertUserAndInstallations } from '~/server/users.server'
+import { createSession } from '~/server/sessions.server'
+import { syncUserAccess, upsertUser } from '~/server/users.server'
 
 export const Route = createFileRoute('/api/auth/github/callback')({
   server: {
@@ -39,45 +39,21 @@ export const Route = createFileRoute('/api/auth/github/callback')({
         }
 
         try {
-          const userToken = await exchangeCodeForToken(env, code)
-          const [ghUser, ghInstallations] = await Promise.all([
-            fetchAuthedUser(userToken),
-            fetchUserInstallations(userToken),
+          const tokens = await exchangeCodeForToken(env, code)
+          const [ghUser, access] = await Promise.all([
+            fetchAuthedUser(tokens.accessToken),
+            fetchUserAccess(tokens.accessToken),
           ])
 
-          // A failed lookup throws and fails the login. Signing in with a
-          // partial repo list would hide repos without saying so. Suspended
-          // installations get no repos: the app cannot read them anyway.
-          const repoIdsByInstallation = new Map(
-            await Promise.all(
-              ghInstallations.map(
-                async (inst) =>
-                  [
-                    inst.id,
-                    inst.suspended_at
-                      ? []
-                      : await fetchUserInstallationRepoIds(userToken, inst.id),
-                  ] as const,
-              ),
-            ),
-          )
-
           const db = getDb()
-          const user = await upsertUserAndInstallations(
-            db,
-            ghUser,
-            ghInstallations,
-            repoIdsByInstallation,
-          )
+          const user = await upsertUser(db, ghUser)
+          await syncUserAccess(db, user.id, access)
+          const sid = await createSession(db, env, user.id, tokens)
 
           const headers = new Headers({ Location: '/' })
           headers.append(
             'Set-Cookie',
-            await buildSessionSetCookie(env, {
-              uid: user.id,
-              login: user.login,
-              iat: Math.floor(Date.now() / 1000),
-            }),
+            await buildSessionSetCookie(env, { sid }),
           )
           headers.append('Set-Cookie', buildOAuthStateClearCookie(env))
           return new Response(null, { status: 302, headers })

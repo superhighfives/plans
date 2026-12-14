@@ -1,34 +1,20 @@
 import { and, eq, inArray } from 'drizzle-orm'
+import type { BatchItem } from 'drizzle-orm/batch'
 import type { Db } from '~/db'
 import type { User } from '~/db/schema'
 import { installations, userInstallations, userRepos, users } from '~/db/schema'
 import { newId } from '~/lib/crypto'
-import type { GitHubUser, UserInstallation } from '~/lib/github/oauth'
+import type { GitHubUser, UserAccess } from '~/lib/github/oauth'
 
 /**
- * D1 caps bound parameters at 100 per query. A `user_repos` insert binds three
- * per row (`created_at` uses its default), so 30 rows stay under the cap.
+ * D1 caps bound parameters at 100 per query. A `user_repos` row binds three
+ * and a `user_installations` row binds two (`created_at` uses its default), so
+ * 30 rows per insert stays under the cap for both.
  */
-const USER_REPOS_CHUNK = 30
+const INSERT_CHUNK = 30
 
-/**
- * Upsert the user and the set of installations they can access, then rebuild
- * the user→installation and user→repo mappings. Called during the OAuth
- * callback. This is a point-in-time snapshot: if the user's GitHub access
- * changes later, they refresh it by signing in again.
- *
- * `repoIdsByInstallation` maps a GitHub installation id to the GitHub ids of
- * the repos this user can access in it. An installation missing from the map
- * gets no repos (fail closed).
- */
-export async function upsertUserAndInstallations(
-  db: Db,
-  ghUser: GitHubUser,
-  ghInstallations: UserInstallation[],
-  repoIdsByInstallation: Map<number, number[]>,
-): Promise<User> {
-  const nowMs = Date.now()
-
+/** Insert or update the app user for a GitHub account. */
+export async function upsertUser(db: Db, ghUser: GitHubUser): Promise<User> {
   const [user] = await db
     .insert(users)
     .values({
@@ -44,18 +30,42 @@ export async function upsertUserAndInstallations(
         login: ghUser.login,
         name: ghUser.name,
         avatarUrl: ghUser.avatar_url,
-        updatedAt: nowMs,
+        updatedAt: Date.now(),
       },
     })
     .returning()
 
   if (!user) throw new Error('Failed to upsert user')
+  return user
+}
 
-  // Upsert each installation and collect their app ids.
-  const installationIds: string[] = []
-  const repoLinks: { installationId: string; githubRepoId: number }[] = []
-  for (const inst of ghInstallations) {
+/**
+ * Replace a user's installation and repo links with what GitHub reports now.
+ * Called at sign-in and again by the periodic session re-sync, so access that
+ * GitHub removes is removed here too.
+ *
+ * The delete and the inserts run in one D1 batch, which is atomic: a request
+ * that runs during the re-sync sees the old links or the new ones, never none.
+ */
+export async function syncUserAccess(
+  db: Db,
+  userId: string,
+  access: UserAccess,
+): Promise<void> {
+  const nowMs = Date.now()
+
+  // Installation rows are shared by all users, so upsert them outside the
+  // batch. An installation that GitHub stops listing keeps its row; only this
+  // user's link to it goes away.
+  const installationLinks: { userId: string; installationId: string }[] = []
+  const repoLinks: {
+    userId: string
+    installationId: string
+    githubRepoId: number
+  }[] = []
+  for (const inst of access.installations) {
     if (!inst.account) continue
+    const suspendedAt = inst.suspended_at ? Date.parse(inst.suspended_at) : null
     const [row] = await db
       .insert(installations)
       .values({
@@ -64,7 +74,7 @@ export async function upsertUserAndInstallations(
         accountLogin: inst.account.login,
         accountType: inst.account.type,
         accountAvatarUrl: inst.account.avatar_url,
-        suspendedAt: inst.suspended_at ? Date.parse(inst.suspended_at) : null,
+        suspendedAt,
       })
       .onConflictDoUpdate({
         target: installations.githubInstallationId,
@@ -72,47 +82,40 @@ export async function upsertUserAndInstallations(
           accountLogin: inst.account.login,
           accountType: inst.account.type,
           accountAvatarUrl: inst.account.avatar_url,
-          suspendedAt: inst.suspended_at ? Date.parse(inst.suspended_at) : null,
+          suspendedAt,
           updatedAt: nowMs,
         },
       })
       .returning({ id: installations.id })
     if (!row) continue
-    installationIds.push(row.id)
-    for (const githubRepoId of repoIdsByInstallation.get(inst.id) ?? []) {
-      repoLinks.push({ installationId: row.id, githubRepoId })
+    installationLinks.push({ userId, installationId: row.id })
+    for (const githubRepoId of access.repoIdsByInstallation.get(inst.id) ??
+      []) {
+      repoLinks.push({ userId, installationId: row.id, githubRepoId })
     }
   }
 
-  // Rebuild the mapping for this user (drop stale links, add current ones).
-  await db
-    .delete(userInstallations)
-    .where(eq(userInstallations.userId, user.id))
-  if (installationIds.length > 0) {
-    await db
-      .insert(userInstallations)
-      .values(
-        installationIds.map((installationId) => ({
-          userId: user.id,
-          installationId,
-        })),
-      )
-      .onConflictDoNothing()
+  const statements: [BatchItem<'sqlite'>, ...BatchItem<'sqlite'>[]] = [
+    db.delete(userInstallations).where(eq(userInstallations.userId, userId)),
+    db.delete(userRepos).where(eq(userRepos.userId, userId)),
+  ]
+  for (let i = 0; i < installationLinks.length; i += INSERT_CHUNK) {
+    statements.push(
+      db
+        .insert(userInstallations)
+        .values(installationLinks.slice(i, i + INSERT_CHUNK))
+        .onConflictDoNothing(),
+    )
   }
-
-  await db.delete(userRepos).where(eq(userRepos.userId, user.id))
-  for (let i = 0; i < repoLinks.length; i += USER_REPOS_CHUNK) {
-    await db
-      .insert(userRepos)
-      .values(
-        repoLinks
-          .slice(i, i + USER_REPOS_CHUNK)
-          .map((link) => ({ userId: user.id, ...link })),
-      )
-      .onConflictDoNothing()
+  for (let i = 0; i < repoLinks.length; i += INSERT_CHUNK) {
+    statements.push(
+      db
+        .insert(userRepos)
+        .values(repoLinks.slice(i, i + INSERT_CHUNK))
+        .onConflictDoNothing(),
+    )
   }
-
-  return user
+  await db.batch(statements)
 }
 
 /** Load an app user by id. */
