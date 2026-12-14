@@ -2,10 +2,12 @@
 title: Flue agent — codebase-aware, conversational plan authoring
 status: Complete
 created: 2026-07-28
-updated: 2026-07-31
+updated: 2026-12-14
 ---
 
 # Flue agent — codebase-aware, conversational plan authoring
+
+> **Later removed.** The Flue agent and the AI features were removed in #21, and the "verify before done" sandbox in #22, when Plans became a read-only viewer. This plan stays as the record of what was built. See `plans/done/2026-07-28-multi-user-and-launch.md`.
 
 ## Overview
 
@@ -19,7 +21,18 @@ All five planned slices shipped and merged (PRs #13–#17): `FlueAgent`, a per-r
 
 **Deviations from the original spec** (see Tasks below for the full list): codebase context is preloaded into the prompt rather than exposed as agent-callable `list_repo_tree`/`read_file` tools; the Q&A pause uses a bespoke WebSocket `ask_user`/`answer` protocol rather than the Agents SDK's `waitForApproval()`; container escalation's trigger (an open question at kickoff) resolved to "verifying a `done` move," not general run-arbitrary-code support.
 
-**Known gaps, tracked rather than blocking:** live end-to-end verification (a real `wrangler dev`/deploy exercising the WebSocket, a real Flue conversation, and a real Sandbox clone+test+build) hasn't been run — everything below is typecheck/test/build-verified only. `FlueAgent` and `VerifyPlanMoveWorkflow` have no direct unit tests (both are stateful — a Durable Object and a Workflow — so coverage today is the pure pieces underneath them: prompt builders, `completeToolTurn`, `parseInstanceName`). `runVerify`'s poll loop has a known, deliberately-deferred race (no generation guard against overlapping runs — cosmetic UI flicker, not a wrong commit gate). See Open Questions for what's next (DO scale, context budget, quotas) — those belong with `plans/backlog/multi-user-and-launch.md`, not this plan.
+**Known gaps, tracked rather than blocking:** live end-to-end verification (a real `wrangler dev`/deploy exercising the WebSocket, a real Flue conversation, and a real Sandbox clone+test+build) hasn't been run — everything below is typecheck/test/build-verified only. `FlueAgent` and `VerifyPlanMoveWorkflow` have no direct unit tests (both are stateful — a Durable Object and a Workflow — so coverage today is the pure pieces underneath them: prompt builders, `completeToolTurn`, `parseInstanceName`). `runVerify`'s poll loop has a known, deliberately-deferred race (no generation guard against overlapping runs — cosmetic UI flicker, not a wrong commit gate). See Open Questions for what's next (DO scale, context budget, quotas) — those belong with `plans/done/2026-07-28-multi-user-and-launch.md`, not this plan.
+
+## Architecture
+
+As built (all of it since removed):
+
+- `FlueAgent` — a Durable Object per repo (Cloudflare Agents SDK), named `owner~repo`, reached over a WebSocket. It checked session → user → repo access when the socket connected.
+- Codebase context — on connect, the agent read the repo tree and a chosen set of stack, config, and doc files, cached in its own SQLite by tree sha, and put them in the prompt.
+- Conversational flows — new-backlog and move looped the model between `ask_user` and a finishing tool, then handed the result to the existing preview → commit path. Every write still went through `commitPlanMove` / `commitNewBacklog`.
+- Verify before done — `VerifyPlanMoveWorkflow` (`src/workflows/verify-plan-move.ts`) cloned the default branch into a `Sandbox` container and ran the repo's `test` / `build` scripts.
+
+Deviations are listed in the Overview above and in Progress below.
 
 ## Goal
 
@@ -27,7 +40,7 @@ Give the CMS a per-repo conversational agent ("Flue") that (a) has real context 
 
 ## Context
 
-The shipped CMS (Phases 0–4, `plans/done/plans-cms.md`) authors plans as **one-shot** AI calls: the model gets the plan text plus a little typed context and returns a rewrite. Two limits fall out of that:
+The shipped CMS (Phases 0–4, `plans/done/2026-07-19-plans-cms.md`) authors plans as **one-shot** AI calls: the model gets the plan text plus a little typed context and returns a rewrite. Two limits fall out of that:
 
 - **No codebase awareness.** The model sees the plan text, not the repo — so "Add a test framework" stays generic, unable to say which framework fits *this* stack.
 - **No back-and-forth.** Ambiguous ideas get a guess or an open question; the model can't ask *me* and fold the answer in before drafting.
@@ -83,7 +96,7 @@ This is also the CMS's first **stateful/agentic** feature. It reuses two things 
 - Verified: typecheck + biome clean, 100 tests, build exports `FlueAgent` + `Sandbox` + `VerifyPlanMoveWorkflow` and the built `wrangler.json` carries the `containers`/`workflows`/migration-v2 config correctly. **Not yet verified live** — needs an actual `wrangler dev`/deploy run with Docker (confirmed available locally) to exercise a real clone + install + test/build inside the Sandbox; that's the next thing to check before calling this done end-to-end.
 - **Follow-up (same PR, post-review, shepherded):** review flagged two blocking issues, both fixed before merge — `getVerifyMoveStatus` accepted a client-supplied `instanceId` with no repo scoping (any user with access to *some* repo could poll another repo's verify logs; fixed with a `verify_move_instances` mapping table + migration enforcing `instanceId → repoId`), and an early clone-failure return (or any thrown exception, e.g. malformed `package.json`) skipped `destroySandbox`, which could strand the account's one container slot (`max_instances: 1`); fixed by wrapping the workflow body in try/finally. One non-blocking item deliberately deferred: `runVerify`'s poll loop has no generation counter/`AbortController`, so two overlapping runs (e.g. a double-click) could race on which result "wins" — blast radius is UI flicker, not a wrong commit gate, since verification only ever checks the default branch. Merged as #17.
 
-Phases 1–5 (agent scaffold, codebase context, conversational new-backlog, conversational move, container escalation) are all in place. Nothing else is currently planned for this spec — see `plans/backlog/multi-user-and-launch.md` for what's next for the app.
+Phases 1–5 (agent scaffold, codebase context, conversational new-backlog, conversational move, container escalation) are all in place. Nothing else is currently planned for this spec — see `plans/done/2026-07-28-multi-user-and-launch.md` for what's next for the app.
 
 ## Approach
 
@@ -150,4 +163,4 @@ Each slice ships value on its own:
 - **Per-repo DO scale:** is one agent per repo fine at "hundreds of repos," or does context-cache size / hot-repo contention push us toward per-conversation instances? (Start per-repo; revisit if state grows.)
 - ~~**Container trigger**~~ Resolved (slice 5): a move to `done` — verifying `test`/`build` actually pass. No other trigger exists yet; add one only when a concrete feature needs to run code.
 - **Context budget:** how much repo content goes into a prompt before cost/latency bites — a curated-files heuristic now vs. a retrieval/index step (Vectorize) later.
-- **Cost / quotas:** agent runs (and containers) are heavier than one-shot calls; this needs to land alongside the quota work in `plans/backlog/multi-user-and-launch.md`.
+- **Cost / quotas:** agent runs (and containers) are heavier than one-shot calls; this needs to land alongside the quota work in `plans/done/2026-07-28-multi-user-and-launch.md`.
