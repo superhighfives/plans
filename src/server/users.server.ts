@@ -1,20 +1,31 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import type { Db } from '~/db'
 import type { User } from '~/db/schema'
-import { installations, userInstallations, users } from '~/db/schema'
+import { installations, userInstallations, userRepos, users } from '~/db/schema'
 import { newId } from '~/lib/crypto'
 import type { GitHubUser, UserInstallation } from '~/lib/github/oauth'
 
 /**
+ * D1 caps bound parameters at 100 per query. A `user_repos` insert binds three
+ * per row (`created_at` uses its default), so 30 rows stay under the cap.
+ */
+const USER_REPOS_CHUNK = 30
+
+/**
  * Upsert the user and the set of installations they can access, then rebuild
- * the user→installation mapping. Called during the OAuth callback. This is a
- * point-in-time snapshot: if the user installs the App somewhere new later,
- * they refresh it by signing in again.
+ * the user→installation and user→repo mappings. Called during the OAuth
+ * callback. This is a point-in-time snapshot: if the user's GitHub access
+ * changes later, they refresh it by signing in again.
+ *
+ * `repoIdsByInstallation` maps a GitHub installation id to the GitHub ids of
+ * the repos this user can access in it. An installation missing from the map
+ * gets no repos (fail closed).
  */
 export async function upsertUserAndInstallations(
   db: Db,
   ghUser: GitHubUser,
   ghInstallations: UserInstallation[],
+  repoIdsByInstallation: Map<number, number[]>,
 ): Promise<User> {
   const nowMs = Date.now()
 
@@ -42,6 +53,7 @@ export async function upsertUserAndInstallations(
 
   // Upsert each installation and collect their app ids.
   const installationIds: string[] = []
+  const repoLinks: { installationId: string; githubRepoId: number }[] = []
   for (const inst of ghInstallations) {
     if (!inst.account) continue
     const [row] = await db
@@ -65,7 +77,11 @@ export async function upsertUserAndInstallations(
         },
       })
       .returning({ id: installations.id })
-    if (row) installationIds.push(row.id)
+    if (!row) continue
+    installationIds.push(row.id)
+    for (const githubRepoId of repoIdsByInstallation.get(inst.id) ?? []) {
+      repoLinks.push({ installationId: row.id, githubRepoId })
+    }
   }
 
   // Rebuild the mapping for this user (drop stale links, add current ones).
@@ -80,6 +96,18 @@ export async function upsertUserAndInstallations(
           userId: user.id,
           installationId,
         })),
+      )
+      .onConflictDoNothing()
+  }
+
+  await db.delete(userRepos).where(eq(userRepos.userId, user.id))
+  for (let i = 0; i < repoLinks.length; i += USER_REPOS_CHUNK) {
+    await db
+      .insert(userRepos)
+      .values(
+        repoLinks
+          .slice(i, i + USER_REPOS_CHUNK)
+          .map((link) => ({ userId: user.id, ...link })),
       )
       .onConflictDoNothing()
   }

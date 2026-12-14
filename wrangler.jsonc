@@ -18,36 +18,14 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Sandbox — one ephemeral container per verify run ("move to done" runs the
-  // repo's own test/build scripts before committing). See Dockerfile.
-  "durable_objects": {
-    "bindings": [{ "name": "Sandbox", "class_name": "Sandbox" }]
-  },
-  "containers": [
-    {
-      "class_name": "Sandbox",
-      "image": "./Dockerfile",
-      "instance_type": "lite",
-      "max_instances": 1
-    }
-  ],
-  // Long-running verify step (git clone + install + test/build can take
-  // minutes) — Workflows checkpoint each step so it survives past a single
-  // request instead of racing a Worker's request timeout.
-  "workflows": [
-    {
-      "name": "verify-plan-move",
-      "binding": "VERIFY_PLAN_MOVE_WORKFLOW",
-      "class_name": "VerifyPlanMoveWorkflow"
-    }
-  ],
   // Migrations are append-only — each new Durable Object class gets its own
   // tag rather than editing an already-applied one. `deleted_classes` frees up
   // an already-applied class's storage rather than just dropping its binding.
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["FlueAgent"] },
     { "tag": "v2", "new_sqlite_classes": ["Sandbox"] },
-    { "tag": "v3", "deleted_classes": ["FlueAgent"] }
+    { "tag": "v3", "deleted_classes": ["FlueAgent"] },
+    { "tag": "v4", "deleted_classes": ["Sandbox"] }
   ],
   // Secrets (set with `wrangler secret put <NAME>` for production, or in
   // `.dev.vars` for local dev — see .dev.vars.example):
@@ -76,28 +54,11 @@
           "migrations_dir": "migrations"
         }
       ],
-      "durable_objects": {
-        "bindings": [{ "name": "Sandbox", "class_name": "Sandbox" }]
-      },
-      "containers": [
-        {
-          "class_name": "Sandbox",
-          "image": "./Dockerfile",
-          "instance_type": "lite",
-          "max_instances": 1
-        }
-      ],
-      "workflows": [
-        {
-          "name": "verify-plan-move-preview",
-          "binding": "VERIFY_PLAN_MOVE_WORKFLOW",
-          "class_name": "VerifyPlanMoveWorkflow"
-        }
-      ],
       "migrations": [
         { "tag": "v1", "new_sqlite_classes": ["FlueAgent"] },
         { "tag": "v2", "new_sqlite_classes": ["Sandbox"] },
-        { "tag": "v3", "deleted_classes": ["FlueAgent"] }
+        { "tag": "v3", "deleted_classes": ["FlueAgent"] },
+        { "tag": "v4", "deleted_classes": ["Sandbox"] }
       ]
     }
   }

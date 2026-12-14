@@ -83,38 +83,6 @@ export function parseFrontmatter(input: string): ParsedPlan {
   return { data, content: body, hasFrontmatter: true }
 }
 
-/**
- * Serialize frontmatter + body back into a markdown document. Used by the
- * write path (Phase 2). Emits keys in a stable, plan-friendly order.
- */
-export function serializeFrontmatter(
-  data: Frontmatter,
-  content: string,
-): string {
-  const ORDER = ['title', 'status', 'created', 'updated']
-  const keys = [
-    ...ORDER.filter((k) => data[k] != null),
-    ...Object.keys(data).filter((k) => !ORDER.includes(k) && data[k] != null),
-  ]
-  const lines = keys.map((k) => `${k}: ${formatValue(String(data[k]))}`)
-  const body = content.startsWith('\n') ? content : `\n${content}`
-  return `---\n${lines.join('\n')}\n---\n${body}`
-}
-
-function formatValue(value: string): string {
-  // Quote when the value could otherwise be misread (leading/trailing space,
-  // a leading special char, or an embedded colon-space).
-  if (
-    value === '' ||
-    /^[\s>|@`"'\-?:&*!%#]/.test(value) ||
-    /:\s/.test(value) ||
-    /\s$/.test(value)
-  ) {
-    return JSON.stringify(value)
-  }
-  return value
-}
-
 /** A plan is recognized only when it has the skill's minimum frontmatter. */
 export function isValidPlanFrontmatter(data: Frontmatter): boolean {
   return typeof data.title === 'string' && data.title.trim().length > 0

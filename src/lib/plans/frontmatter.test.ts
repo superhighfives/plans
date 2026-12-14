@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  isValidPlanFrontmatter,
-  parseFrontmatter,
-  serializeFrontmatter,
-} from './frontmatter'
+import { isValidPlanFrontmatter, parseFrontmatter } from './frontmatter'
 
 describe('parseFrontmatter', () => {
   it('parses a standard plan document', () => {
@@ -67,37 +63,6 @@ describe('parseFrontmatter', () => {
   it('handles a BOM prefix', () => {
     const doc = '﻿---\ntitle: Bommed\n---\nBody'
     expect(parseFrontmatter(doc).data.title).toBe('Bommed')
-  })
-})
-
-describe('serializeFrontmatter', () => {
-  it('round-trips a parsed document', () => {
-    const doc = '---\ntitle: Foo\nstatus: Ready\n---\n\nHello **world**.'
-    const parsed = parseFrontmatter(doc)
-    const out = serializeFrontmatter(parsed.data, parsed.content)
-    const reparsed = parseFrontmatter(out)
-    expect(reparsed.data).toEqual(parsed.data)
-    expect(reparsed.content).toBe(parsed.content)
-  })
-
-  it('emits keys in canonical order', () => {
-    const out = serializeFrontmatter(
-      {
-        updated: '2026-01-02',
-        title: 'T',
-        created: '2026-01-01',
-        status: 'Done',
-      },
-      'Body',
-    )
-    expect(out).toBe(
-      '---\ntitle: T\nstatus: Done\ncreated: 2026-01-01\nupdated: 2026-01-02\n---\n\nBody',
-    )
-  })
-
-  it('quotes values that need it', () => {
-    const out = serializeFrontmatter({ title: 'has: colon' }, 'x')
-    expect(out).toContain('title: "has: colon"')
   })
 })
 

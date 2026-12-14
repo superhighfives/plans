@@ -3,19 +3,16 @@
 A multi-tenant web app on Cloudflare that reads the `plans/` directories across
 your GitHub repos (the ones that use the [`plans`](skills/plans/SKILL.md)
 skill) and lets you browse them by state — **backlog, ready, in-progress, done** —
-in one place. GitHub is the source of truth; the app only ever reads and (in
-later phases) writes plans through the GitHub API.
+in one place. It is a read-only viewer: GitHub is the source of truth, and the
+app only reads plans through the GitHub API.
 
 The `plans` skill lives in this repo too — it's the spec this app reads, so
 the two share one source of truth for the lifecycle. See
 [The `plans` skill](#the-plans-skill) below.
 
-This repo currently implements **Phase 0 (foundations)**, **Phase 1 (the
-read-only reader)**, and **Phase 2 (hand editing)** — plans can be edited and
-committed back as bot-authored commits, and moved between lifecycle states
-by hand-editing the body for its new state, shown as a diff to approve before
-an atomic move-and-update commit. A new backlog item is written the same
-way — title + body, previewed, then committed.
+Earlier versions could also edit, move, and create plans, and verify a move to
+`done` in a sandbox. Those features were removed to keep the app a simple
+viewer; see `plans/done/` for how they worked.
 
 ## What works today
 
@@ -27,9 +24,8 @@ way — title + body, previewed, then committed.
 - **Dashboard** — installations, and under each, the repos that have plans.
 - **Repo view** — the four states as lists, populated from the plans.
 - **Plan view** — rendered markdown body + parsed frontmatter (title, status, dates).
-- **Hand-editing** — edit a plan's raw markdown in place and commit it, or move
-  it to another lifecycle state (edit the body, preview the diff, commit), or
-  write a new backlog item (title + body, previewed before committing).
+- **Branch activity** — open PRs that add, move, or change plans show on the
+  board, and a plan's detail view has a tab per PR with a diff.
 - **Freshness** — incremental cache keyed by git blob sha, a manual "Rescan"/
   "Refresh", and `push` / `installation` webhook handling.
 - **One-command bootstrap** — `curl -fsSL plans.superhighfives.com/start | sh`
@@ -105,7 +101,7 @@ Browser (TanStack Start / React)
       ▼
 Cloudflare Worker
       ├── GitHub App      → installation tokens → repo contents + PRs (read)
-      ├── D1 (Drizzle)    → users, installations, repos, plan cache, audit
+      ├── D1 (Drizzle)    → users, installations, repos, plan cache
       └── WebCrypto       → App JWT, token encryption, cookie signing
 ```
 
@@ -148,8 +144,8 @@ Create one App (Settings → Developer settings → GitHub Apps → New):
 - **Webhook URL:** `https://plans.superhighfives.com/api/webhooks/github`, with a **webhook secret**.
 - **Permissions:** Repository **Contents: Read-only**, **Metadata: Read-only**,
   **Pull requests: Read-only** (the last powers branch/PR plan activity on the
-  board and the plan detail's branch tabs). (Contents becomes read-write in
-  Phase 2.) Adding Pull requests to an existing App makes each installation
+  board and the plan detail's branch tabs). The app never writes, so keep
+  Contents read-only. Adding Pull requests to an existing App makes each installation
   owner re-approve; until they do, the board degrades to a "grant access"
   notice instead of erroring.
 - **Subscribe to events:** `Push`, `Pull request`, `Installation`,
@@ -191,10 +187,6 @@ npm install
 npm run db:migrate:local   # apply migrations to local D1
 npm run dev                # http://localhost:5173
 ```
-
-Exercising the "move to done" verify flow locally requires a container
-runtime (Docker) — `wrangler dev` uses it to run the `Sandbox` container that
-clones, installs, and runs a repo's `test`/`build` scripts.
 
 ### 5. Deploy
 

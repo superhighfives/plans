@@ -1,7 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import type { Db } from '~/db'
 import type { Installation, PlanCacheRow, Repo } from '~/db/schema'
-import { auditLog, installations, planCache, repos } from '~/db/schema'
+import { installations, planCache, repos, userRepos } from '~/db/schema'
 import type { AppEnv } from '~/env'
 import { newId } from '~/lib/crypto'
 import { getInstallationToken } from '~/lib/github/app'
@@ -13,30 +13,17 @@ import {
   listPlanTree,
   type OpenPullRequest,
 } from '~/lib/github/plans'
-import { createCommit, putFile } from '~/lib/github/write'
 import { diffPlanTrees, type PlanEntry } from '~/lib/plans/diff'
 import {
-  type Frontmatter,
   isValidPlanFrontmatter,
   parseFrontmatter,
-  serializeFrontmatter,
 } from '~/lib/plans/frontmatter'
-import { findOpenQuestions } from '~/lib/plans/open-questions'
-import { slugify, uniqueSlug } from '~/lib/plans/slug'
-import {
-  PLAN_STATES,
-  type PlanPathInfo,
-  type PlanState,
-  parsePlanPath,
-  planStateDef,
-} from '~/lib/plans/states'
+import { PLAN_STATES, type PlanState, parsePlanPath } from '~/lib/plans/states'
 import { unifiedDiff } from '~/lib/plans/text-diff'
 import type {
   BranchActivityStatus,
-  NewBacklogPreview,
   PlanBranchTab,
   PlanDetail,
-  PlanMovePreview,
   PlanSummary,
   PlanView,
   PullRequestActivity,
@@ -83,6 +70,21 @@ export async function resolveAccessibleRepo(
     ),
   })
   if (!repo) return null
+
+  // The installation link is not enough: the user must have access to this
+  // repo on GitHub too (see `userRepos`).
+  const [link] = await db
+    .select({ userId: userRepos.userId })
+    .from(userRepos)
+    .where(
+      and(
+        eq(userRepos.userId, userId),
+        eq(userRepos.installationId, repo.installationId),
+        eq(userRepos.githubRepoId, repo.githubRepoId),
+      ),
+    )
+    .limit(1)
+  if (!link) return null
 
   const installation = await db.query.installations.findFirst({
     where: eq(installations.id, repo.installationId),
@@ -422,479 +424,6 @@ export async function loadPlanDetail(
     bodySha: file.sha,
     body: parsed.content,
   }
-}
-
-/** The raw file text of a plan on the default branch, plus its blob sha. */
-export interface PlanSource {
-  path: string
-  /** Verbatim file content (frontmatter + body), as stored in git. */
-  content: string
-  /** Git blob sha — carried back on save as the base-SHA conflict guard. */
-  sha: string
-}
-
-/**
- * Fetch a plan's raw file for editing: the exact bytes on the default branch and
- * the blob sha to write against. Read fresh (not from the stripped body cache)
- * so hand-editing round-trips every frontmatter key, including ones the reader
- * doesn't model (e.g. `scope`).
- */
-export async function loadPlanSource(
-  db: Db,
-  env: AppEnv,
-  ctx: RepoContext,
-  path: string,
-): Promise<PlanSource | null> {
-  if (!parsePlanPath(path)) return null
-  const { repo, installation } = ctx
-  const token = await getInstallationToken(db, env, installation)
-  const file = await fetchContentFile(
-    token,
-    repo.owner,
-    repo.name,
-    path,
-    repo.defaultBranch,
-  )
-  if (!file) return null
-  return { path, content: file.text, sha: file.sha }
-}
-
-export type WritePlanResult =
-  | { ok: true; plan: PlanDetail }
-  /** The base sha was stale — someone else changed the file first. */
-  | { ok: false; reason: 'conflict' }
-  /** The edited content is no longer a valid plan (missing title). */
-  | { ok: false; reason: 'invalid' }
-
-/**
- * Write a hand-edited plan back to GitHub as one App-authored commit to the
- * default branch, guarded by the base sha the edit started from. On success the
- * D1 cache is refreshed to the new content/sha and the mutation is recorded in
- * the audit log against the user who triggered it.
- */
-export async function writePlan(
-  db: Db,
-  env: AppEnv,
-  ctx: RepoContext,
-  userId: string,
-  path: string,
-  content: string,
-  baseSha: string,
-): Promise<WritePlanResult> {
-  const info = parsePlanPath(path)
-  if (!info) return { ok: false, reason: 'invalid' }
-
-  const parsed = parseFrontmatter(content)
-  if (!isValidPlanFrontmatter(parsed.data))
-    return { ok: false, reason: 'invalid' }
-  const title = parsed.data.title ?? info.slug
-
-  const { repo, installation } = ctx
-  const token = await getInstallationToken(db, env, installation)
-
-  let result: Awaited<ReturnType<typeof putFile>>
-  try {
-    result = await putFile(token, repo.owner, repo.name, path, {
-      content,
-      message: `plans: update ${title}`,
-      sha: baseSha,
-      branch: repo.defaultBranch,
-    })
-  } catch (err) {
-    // 409 (sha mismatch) and 422 (also raised for stale sha) both mean the base
-    // moved under us — surface as a conflict rather than a hard error.
-    if (
-      err instanceof GitHubError &&
-      (err.status === 409 || err.status === 422)
-    )
-      return { ok: false, reason: 'conflict' }
-    throw err
-  }
-
-  const nowMs = Date.now()
-  await db
-    .insert(planCache)
-    .values({
-      id: newId(),
-      repoId: repo.id,
-      path,
-      state: info.state,
-      title,
-      status: parsed.data.status ?? null,
-      createdFm: parsed.data.created ?? null,
-      updatedFm: parsed.data.updated ?? null,
-      bodySha: result.blobSha,
-      body: parsed.content,
-      cachedAt: nowMs,
-    })
-    .onConflictDoUpdate({
-      target: [planCache.repoId, planCache.path],
-      set: {
-        state: info.state,
-        title,
-        status: parsed.data.status ?? null,
-        createdFm: parsed.data.created ?? null,
-        updatedFm: parsed.data.updated ?? null,
-        bodySha: result.blobSha,
-        body: parsed.content,
-        cachedAt: nowMs,
-      },
-    })
-
-  await db.insert(auditLog).values({
-    id: newId(),
-    userId,
-    repoId: repo.id,
-    action: 'plan.update',
-    paths: JSON.stringify([path]),
-    commitSha: result.commitSha,
-    createdAt: nowMs,
-  })
-
-  return {
-    ok: true,
-    plan: {
-      path,
-      state: info.state,
-      slug: info.slug,
-      title,
-      status: parsed.data.status ?? null,
-      created: parsed.data.created ?? null,
-      updated: parsed.data.updated ?? null,
-      bodySha: result.blobSha,
-      body: parsed.content,
-    },
-  }
-}
-
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10)
-}
-
-/**
- * Preview a manual move: load the plan's current source, and package the
- * author's own edited body (or the body unchanged, if they didn't touch it)
- * into a full move preview via {@link buildMovePreview}.
- */
-export async function previewPlanMove(
-  db: Db,
-  env: AppEnv,
-  ctx: RepoContext,
-  input: { path: string; toState: PlanState; newBody: string },
-): Promise<PlanMovePreview | null> {
-  const source = await loadPlanSource(db, env, ctx, input.path)
-  if (!source) return null
-
-  const parsed = parseFrontmatter(source.content)
-  const info = parsePlanPath(input.path)
-  if (!info) return null
-  const title = parsed.data.title ?? info.slug
-
-  return buildMovePreview(db, env, ctx, {
-    path: input.path,
-    toState: input.toState,
-    title,
-    source,
-    frontmatter: parsed.data,
-    newBody: input.newBody,
-  })
-}
-
-/**
- * Package a rewritten body into a full move preview — re-attach frontmatter
- * with the deterministic lifecycle fields, derive the destination path, diff
- * against the source, and check whether a different plan already occupies
- * the destination.
- */
-export async function buildMovePreview(
-  db: Db,
-  env: AppEnv,
-  ctx: RepoContext,
-  input: {
-    path: string
-    toState: PlanState
-    title: string
-    source: PlanSource
-    frontmatter: Frontmatter
-    newBody: string
-  },
-): Promise<PlanMovePreview> {
-  const info = parsePlanPath(input.path)
-  if (!info) throw new Error('Not a plan path')
-
-  const newContent = serializeFrontmatter(
-    {
-      ...input.frontmatter,
-      status: planStateDef(input.toState).status,
-      updated: todayIso(),
-    },
-    input.newBody,
-  )
-  const newPath = `plans/${input.toState}/${info.slug}.md`
-
-  // Slugs aren't unique across state directories, so the destination path can
-  // already hold a *different* plan. Surface that here so the preview can warn —
-  // committing would otherwise overwrite it. commitPlanMove re-checks and blocks.
-  const { repo, installation } = ctx
-  const token = await getInstallationToken(db, env, installation)
-  const destination = await fetchContentFile(
-    token,
-    repo.owner,
-    repo.name,
-    newPath,
-    repo.defaultBranch,
-  )
-
-  return {
-    title: input.title,
-    fromState: info.state,
-    toState: input.toState,
-    oldPath: input.path,
-    newPath,
-    oldContent: input.source.content,
-    newContent,
-    baseSha: input.source.sha,
-    diff: unifiedDiff(input.source.content, newContent),
-    warnings: input.toState === 'ready' ? findOpenQuestions(input.newBody) : [],
-    destinationExists: destination !== null,
-  }
-}
-
-export type MovePlanResult =
-  | { ok: true; newPath: string; commitSha: string }
-  /** The source file changed on GitHub since the preview was drafted. */
-  | { ok: false; reason: 'conflict' }
-  /** A different plan already occupies the destination path — refused to clobber it. */
-  | { ok: false; reason: 'destination-exists' }
-
-/**
- * Commit an approved move as one atomic commit (delete old path + write new
- * path) via the Git Data API, guarded by the base sha the preview was drafted
- * from. Both cache rows are dropped so the next load rebuilds from GitHub.
- */
-export async function commitPlanMove(
-  db: Db,
-  env: AppEnv,
-  ctx: RepoContext,
-  userId: string,
-  input: {
-    oldPath: string
-    newPath: string
-    newContent: string
-    baseSha: string
-  },
-): Promise<MovePlanResult> {
-  const newInfo = parsePlanPath(input.newPath)
-  if (!parsePlanPath(input.oldPath) || !newInfo)
-    throw new Error('Invalid plan path')
-
-  const { repo, installation } = ctx
-  const token = await getInstallationToken(db, env, installation)
-
-  // Conflict guard: the source file must be unchanged since the preview.
-  const current = await fetchContentFile(
-    token,
-    repo.owner,
-    repo.name,
-    input.oldPath,
-    repo.defaultBranch,
-  )
-  if (!current || current.sha !== input.baseSha)
-    return { ok: false, reason: 'conflict' }
-
-  // Never overwrite a different plan already sitting at the destination path.
-  const occupant = await fetchContentFile(
-    token,
-    repo.owner,
-    repo.name,
-    input.newPath,
-    repo.defaultBranch,
-  )
-  if (occupant) return { ok: false, reason: 'destination-exists' }
-
-  const parsed = parseFrontmatter(input.newContent)
-  if (!isValidPlanFrontmatter(parsed.data))
-    throw new Error('Proposed plan is missing a title')
-  const title = parsed.data.title ?? newInfo.slug
-
-  const { commitSha } = await createCommit(
-    token,
-    repo.owner,
-    repo.name,
-    repo.defaultBranch,
-    {
-      message: `plans: move ${title} to ${planStateDef(newInfo.state).label}`,
-      changes: [
-        { path: input.oldPath, content: null },
-        { path: input.newPath, content: input.newContent },
-      ],
-    },
-  )
-
-  await db
-    .delete(planCache)
-    .where(
-      and(
-        eq(planCache.repoId, repo.id),
-        inArray(planCache.path, [input.oldPath, input.newPath]),
-      ),
-    )
-
-  await db.insert(auditLog).values({
-    id: newId(),
-    userId,
-    repoId: repo.id,
-    action: 'plan.move',
-    paths: JSON.stringify([input.oldPath, input.newPath]),
-    commitSha,
-    createdAt: Date.now(),
-  })
-
-  return { ok: true, newPath: input.newPath, commitSha }
-}
-
-/**
- * Preview a manually-typed new backlog item: fetch the installation token and
- * package the author's own {title, body} via {@link buildBacklogPreview}.
- */
-export async function previewNewBacklogItem(
-  db: Db,
-  env: AppEnv,
-  ctx: RepoContext,
-  draft: { title: string; body: string },
-): Promise<NewBacklogPreview> {
-  const token = await getInstallationToken(db, env, ctx.installation)
-  return buildBacklogPreview(token, ctx.repo, draft)
-}
-
-/**
- * Derive a collision-free filename and serialized frontmatter for a drafted
- * {title, body} and package it as a preview.
- */
-export async function buildBacklogPreview(
-  token: string,
-  repo: Repo,
-  draft: { title: string; body: string },
-): Promise<NewBacklogPreview> {
-  const title = draft.title.trim() || 'Untitled plan'
-  const body = draft.body.trim()
-
-  // Derive a filename that doesn't collide with an existing backlog plan. Slugs
-  // are only unique within a state directory, so we only compare against backlog.
-  const tree = await listPlanTree(
-    token,
-    repo.owner,
-    repo.name,
-    repo.defaultBranch,
-  )
-  const takenSlugs = new Set(
-    tree.entries
-      .map((e) => parsePlanPath(e.path))
-      .filter((i): i is PlanPathInfo => i?.state === 'backlog')
-      .map((i) => i.slug),
-  )
-  const slug = uniqueSlug(slugify(title), takenSlugs)
-  const path = `plans/backlog/${slug}.md`
-
-  const newContent = serializeFrontmatter(
-    {
-      title,
-      status: planStateDef('backlog').status,
-      created: todayIso(),
-      updated: todayIso(),
-    },
-    body,
-  )
-
-  return { title, slug, path, newContent, body }
-}
-
-export type CreatePlanResult =
-  | { ok: true; path: string; commitSha: string }
-  /** A file already exists at the destination path — refused to clobber it. */
-  | { ok: false; reason: 'exists' }
-
-/**
- * Commit an approved new backlog item as one App-authored commit via the
- * Contents API create path (no base sha → GitHub 422s if the path already
- * exists, our guard against clobbering a file added since the preview). On
- * success the cache row is seeded and the mutation is recorded in the audit log.
- */
-export async function commitNewBacklog(
-  db: Db,
-  env: AppEnv,
-  ctx: RepoContext,
-  userId: string,
-  input: { path: string; newContent: string },
-): Promise<CreatePlanResult> {
-  const info = parsePlanPath(input.path)
-  if (!info || info.state !== 'backlog')
-    throw new Error('New plans go into plans/backlog/')
-
-  const parsed = parseFrontmatter(input.newContent)
-  if (!isValidPlanFrontmatter(parsed.data))
-    throw new Error('Proposed plan is missing a title')
-  const title = parsed.data.title ?? info.slug
-
-  const { repo, installation } = ctx
-  const token = await getInstallationToken(db, env, installation)
-
-  let result: Awaited<ReturnType<typeof putFile>>
-  try {
-    result = await putFile(token, repo.owner, repo.name, input.path, {
-      content: input.newContent,
-      message: `plans: add ${title}`,
-      branch: repo.defaultBranch,
-    })
-  } catch (err) {
-    // 422 = a file already exists at this path on a create-only PUT (someone
-    // added it between the preview and now) — surface so the user re-drafts.
-    if (err instanceof GitHubError && err.status === 422)
-      return { ok: false, reason: 'exists' }
-    throw err
-  }
-
-  const nowMs = Date.now()
-  await db
-    .insert(planCache)
-    .values({
-      id: newId(),
-      repoId: repo.id,
-      path: input.path,
-      state: info.state,
-      title,
-      status: parsed.data.status ?? null,
-      createdFm: parsed.data.created ?? null,
-      updatedFm: parsed.data.updated ?? null,
-      bodySha: result.blobSha,
-      body: parsed.content,
-      cachedAt: nowMs,
-    })
-    .onConflictDoUpdate({
-      target: [planCache.repoId, planCache.path],
-      set: {
-        state: info.state,
-        title,
-        status: parsed.data.status ?? null,
-        createdFm: parsed.data.created ?? null,
-        updatedFm: parsed.data.updated ?? null,
-        bodySha: result.blobSha,
-        body: parsed.content,
-        cachedAt: nowMs,
-      },
-    })
-
-  await db.insert(auditLog).values({
-    id: newId(),
-    userId,
-    repoId: repo.id,
-    action: 'plan.create',
-    paths: JSON.stringify([input.path]),
-    commitSha: result.commitSha,
-    createdAt: nowMs,
-  })
-
-  return { ok: true, path: input.path, commitSha: result.commitSha }
 }
 
 function defaultTab(): PlanBranchTab {
