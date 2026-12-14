@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, max } from 'drizzle-orm'
 import type { Db } from '~/db'
 import type { Installation } from '~/db/schema'
 import { installations as installationsTable, repos } from '~/db/schema'
@@ -148,7 +148,15 @@ export async function scanInstallation(
   }
 }
 
-/** Scan every installation the user can access. */
+/**
+ * A scan lists every repo in an installation and reads one tree per repo, all
+ * on the installation's shared GitHub rate limit. Skip an installation that
+ * any user scanned this recently, so repeated "Rescan" clicks (by one user or
+ * by many users of one org) cost at most one scan per interval.
+ */
+const MIN_RESCAN_INTERVAL_MS = 60_000
+
+/** Scan every installation the user can access, unless it was scanned recently. */
 export async function scanUserInstallations(
   db: Db,
   env: AppEnv,
@@ -161,9 +169,23 @@ export async function scanUserInstallations(
     .from(installationsTable)
     .where(inArray(installationsTable.id, ids))
 
+  const lastScans = await db
+    .select({
+      installationId: repos.installationId,
+      lastScannedAt: max(repos.lastScannedAt),
+    })
+    .from(repos)
+    .where(inArray(repos.installationId, ids))
+    .groupBy(repos.installationId)
+  const lastScanByInstallation = new Map(
+    lastScans.map((r) => [r.installationId, r.lastScannedAt ?? 0]),
+  )
+  const cutoff = Date.now() - MIN_RESCAN_INTERVAL_MS
+
   const results: InstallationScanResult[] = []
   for (const inst of rows) {
     if (inst.suspendedAt) continue
+    if ((lastScanByInstallation.get(inst.id) ?? 0) > cutoff) continue
     results.push(await scanInstallation(db, env, inst))
   }
   return results
