@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { toBase64 } from '~/lib/crypto'
 import { GitHubError } from './client'
-import { fetchContentFile } from './plans'
+import { fetchContentFile, listOpenPullRequests } from './plans'
 
 function mockFetch(status: number, body: unknown) {
   return vi.spyOn(globalThis, 'fetch').mockResolvedValue(
@@ -71,5 +71,31 @@ describe('fetchContentFile', () => {
     ).catch((e) => e)
     expect(err).toBeInstanceOf(GitHubError)
     expect(err.status).toBe(500)
+  })
+})
+
+describe('listOpenPullRequests', () => {
+  function pull(number: number, headRepoId: number | null) {
+    return {
+      number,
+      title: `PR ${number}`,
+      html_url: `https://github.com/me/repo/pull/${number}`,
+      updated_at: '2026-12-01T00:00:00Z',
+      user: { login: 'someone' },
+      head: {
+        ref: `branch-${number}`,
+        sha: `head${number}`,
+        repo: headRepoId == null ? null : { id: headRepoId },
+      },
+      base: { ref: 'main', sha: 'base', repo: { id: 1 } },
+    }
+  }
+
+  it('keeps PRs from the repo and drops PRs from forks', async () => {
+    // On a public repo anyone can open a fork PR; its plans must not show up
+    // as the repo's own. A deleted fork reports `head.repo: null`.
+    mockFetch(200, [pull(1, 1), pull(2, 999), pull(3, null)])
+    const pulls = await listOpenPullRequests('tok', 'me', 'repo')
+    expect(pulls.map((p) => p.number)).toEqual([1])
   })
 })
