@@ -11,7 +11,7 @@ updated: 2026-12-14
 
 A second Worker, `plans-preview`, serves any branch at `plans-preview.superhighfives.com`. Use it to try a branch on a real URL before it lands on `main`. It has its own D1 database, its own secrets, and its own Durable Object namespace, so it never touches prod. Deploys are manual: run `npm run deploy:preview`, or the "Deploy preview" GitHub Action on the branch to review. Preview stays behind Cloudflare Access; prod does not.
 
-One step is not done: the preview OAuth callback is not registered on the GitHub App, so sign-in on preview does not work yet. That task moved to `plans/backlog/2026-12-14-post-launch-follow-ups.md`.
+One step was dropped: the preview OAuth callback is not registered on the GitHub App, so sign-in does not work on preview. To sign in there, add `https://plans-preview.superhighfives.com/api/auth/github/callback` to the App's callback URLs.
 
 ## Architecture
 
@@ -55,7 +55,7 @@ Two patterns in my other repos: **nylon-impossible** spins up an ephemeral per-P
 - [x] Set preview secrets and `APP_URL`. `SESSION_SECRET` and `TOKEN_ENCRYPTION_KEY` are distinct from prod.
 - [x] Deploy a branch to preview and confirm it serves.
 - [x] Rotate prod `SESSION_SECRET` and `TOKEN_ENCRYPTION_KEY`, which were briefly on preview.
-- [x] ~~Register the preview OAuth callback on the GitHub App.~~ Moved to the follow-ups plan.
+- [x] ~~Register the preview OAuth callback on the GitHub App.~~ Dropped.
 
 ## Open questions (resolved)
 

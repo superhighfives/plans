@@ -19,7 +19,7 @@ What shipped instead is the work needed to let other people sign in safely:
 - **Hardening (#24).** Sessions are rows in D1 and can be ended. Each session re-syncs the user's access hourly with their GitHub token. Every response sends security headers and a CSP. PRs from forks are not shown, and error details stay on the server.
 - **Launch.** The prod Cloudflare Access app was removed, so `plans.superhighfives.com`, `/start`, and GitHub webhooks are public. Preview stays behind Access.
 
-What is left (org/team views, the `audit_log` decision, test coverage) moved to `plans/backlog/2026-12-14-post-launch-follow-ups.md`.
+The rest of this plan (org/team views, an audit UI, more test coverage) was dropped. Plans does one thing: it shows a signed-in user the plans in the repos they can access.
 
 ## Architecture
 
@@ -61,10 +61,10 @@ Today it's a single user (me). The read/edit/AI features (Phases 0–4, `plans/d
 
 - [x] ~~Per-user AI usage tracking + quotas (including Flue agent runs).~~ Dropped: AI removed in #21.
 - [x] Rate limiting: rescans throttled per installation (#23). Mutating and AI endpoints were removed instead.
-- [x] ~~Audit-log UI (per repo, per user).~~ Dropped: no writes. The `audit_log` decision moved to the follow-ups plan.
-- [x] ~~Org/team views for shared installations.~~ Moved to the follow-ups plan.
-- [x] ~~Per-repo error/empty/loading-state polish.~~ Moved to the follow-ups plan.
-- [x] ~~Broader server-orchestration test coverage.~~ Moved to the follow-ups plan.
+- [x] ~~Audit-log UI (per repo, per user).~~ Dropped: no writes.
+- [x] ~~Org/team views for shared installations.~~ Dropped.
+- [x] ~~Per-repo error/empty/loading-state polish.~~ Dropped.
+- [x] ~~Broader server-orchestration test coverage.~~ Dropped.
 - [x] Launch: per-repo access (#22), hardening (#24), README security notes, Access removed.
 
 ## Open questions (resolved)
