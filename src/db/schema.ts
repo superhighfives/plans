@@ -173,27 +173,6 @@ export const planCache = sqliteTable(
   ],
 )
 
-/** Dormant: the app is read-only, so nothing writes to this table now. */
-export const auditLog = sqliteTable(
-  'audit_log',
-  {
-    id: text('id').primaryKey(),
-    userId: text('user_id').references(() => users.id, {
-      onDelete: 'set null',
-    }),
-    repoId: text('repo_id').references(() => repos.id, {
-      onDelete: 'set null',
-    }),
-    /** e.g. 'plan.update' | 'plan.move' | 'plan.create' */
-    action: text('action').notNull(),
-    /** JSON array of affected paths. */
-    paths: text('paths'),
-    commitSha: text('commit_sha'),
-    createdAt: integer('created_at').notNull().default(now),
-  },
-  (t) => [index('audit_log_repo_idx').on(t.repoId)],
-)
-
 export type User = typeof users.$inferSelect
 export type Session = typeof sessions.$inferSelect
 export type Installation = typeof installations.$inferSelect
